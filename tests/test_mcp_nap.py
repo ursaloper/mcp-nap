@@ -447,3 +447,32 @@ def test_errors_do_not_show_the_arguments(folder):
     assert "false exited at start" in answer["error"]["message"]
     assert "secret" not in json.dumps(answer)
     session.close()
+
+
+def test_refusal_does_not_show_the_arguments(folder, monkeypatch):
+    monkeypatch.setenv("FAKE_MODES", "refuses")
+    server = str(Path(__file__).with_name("fake_server.py"))
+    session = Session(folder, command=[sys.executable, server, "--token=secret"])
+    answer = session.ask("initialize", {"protocolVersion": "2025-06-18"})
+    assert "refused to start, code -32001" in answer["error"]["message"]
+    assert "secret" not in json.dumps(answer)
+    session.close()
+
+
+def test_start_gives_up_after_a_minute(folder, monkeypatch):
+    started = time.monotonic()
+    sessions = []
+    # The long name fills the pipe of the server that never reads.
+    for mode, name in (("never_reads", "x" * 500_000), ("never_silent", "x")):
+        monkeypatch.setenv("FAKE_MODES", mode)
+        session = Session(folder)
+        session.request("initialize", {"clientInfo": {"name": name}})
+        sessions.append(session)
+    for session in sessions:
+        answer = json.loads(session.lines.get(timeout=70))
+        assert "did not answer at start" in answer["error"]["message"]
+        assert 55 < time.monotonic() - started < 70
+        session.close()
+    assert len(starts(folder)) == 2
+    for process_ids in starts(folder):
+        assert_all_gone(process_ids)

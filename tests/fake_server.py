@@ -41,6 +41,10 @@ def main():
     print("a log line that is not JSON", flush=True)
     if "slow_start" in modes:
         time.sleep(20)
+    if "never_reads" in modes:
+        time.sleep(300)
+    while "never_silent" in modes:
+        send({"jsonrpc": "2.0", "method": "notifications/message"})
     for line in sys.stdin:
         message = json.loads(line)
         method = message.get("method")
@@ -49,7 +53,9 @@ def main():
             continue
         answer = {"jsonrpc": "2.0", "id": message["id"]}
         cursor = message.get("params", {}).get("cursor")
-        if method == "initialize":
+        if method == "initialize" and "refuses" in modes:
+            answer["error"] = {"code": -32001, "message": " ".join(sys.argv), "data": sys.argv}
+        elif method == "initialize":
             answer["result"] = {
                 "protocolVersion": message["params"]["protocolVersion"],
                 "capabilities": {"tools": {}, "prompts": {}, "resources": {}},

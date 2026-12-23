@@ -11,6 +11,14 @@ pub enum Line {
     Other(RawFd),
 }
 
+/// The timeout for `poll`, no deadline means an endless wait.
+pub fn wait_ms(deadline: Option<Instant>) -> i32 {
+    let Some(deadline) = deadline else { return -1 };
+    let left = deadline.saturating_duration_since(Instant::now());
+    // Rounded up, or the last millisecond becomes a busy loop.
+    left.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32
+}
+
 pub struct LineReader {
     pipe: RawFd,
     buffer: Vec<u8>,
@@ -32,19 +40,12 @@ impl LineReader {
             }
             searched = self.buffer.len();
 
-            let wait_ms = match deadline {
-                // Rounded up, or the last millisecond becomes a busy loop.
-                Some(deadline) => {
-                    let left = deadline.saturating_duration_since(Instant::now());
-                    left.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32
-                }
-                None => -1,
-            };
             let mut polls = vec![libc::pollfd { fd: self.pipe, events: libc::POLLIN, revents: 0 }];
             for fd in others {
                 polls.push(libc::pollfd { fd: *fd, events: libc::POLLIN, revents: 0 });
             }
-            match unsafe { libc::poll(polls.as_mut_ptr(), polls.len() as libc::nfds_t, wait_ms) } {
+            let count = polls.len() as libc::nfds_t;
+            match unsafe { libc::poll(polls.as_mut_ptr(), count, wait_ms(deadline)) } {
                 -1 => return Err(Error::last_os_error()),
                 0 => return Ok(Line::TimedOut),
                 _ => {}

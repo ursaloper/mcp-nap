@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{ErrorKind, Write, stdin, stdout};
+use std::io::{Error, ErrorKind, Write, stdin, stdout};
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -198,7 +198,7 @@ impl Proxy {
             }
             _ => {}
         }
-        match server.send(line) {
+        match server.send(line, None) {
             // Its death makes the answer thread report the open requests.
             Err(error) if error.kind() != ErrorKind::Interrupted => server.stop(STOP_TIMEOUT),
             _ => {}
@@ -268,11 +268,13 @@ impl Proxy {
         let hello = self.hello.clone();
         let greeting = self.ask(server, reader, deadline, "initialize", &hello)?;
         let Some(result) = &greeting.result else {
-            return Err(format!("refused to start: {}", greeting.error.unwrap_or_default()));
+            // The text of the error may repeat a password from the command.
+            let code = json!(greeting.error.unwrap_or_default()["code"].as_i64());
+            return Err(format!("refused to start, code {code}, connect it directly to see why"));
         };
         let capabilities = result["capabilities"].clone();
         let ready = b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n";
-        server.send(ready).map_err(|error| error.to_string())?;
+        server.send(ready, Some(deadline)).map_err(start_failure)?;
 
         let mut answers = Answers::from([("initialize".to_owned(), greeting)]);
         for (capability, method) in LISTS {
@@ -309,7 +311,8 @@ impl Proxy {
     ) -> Result<Answer, String> {
         let id = json!(format!("mcp-nap:{method}"));
         let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        server.send(format!("{request}\n").as_bytes()).map_err(|_| "exited at start".to_owned())?;
+        let request = format!("{request}\n");
+        server.send(request.as_bytes(), Some(deadline)).map_err(start_failure)?;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             // A server that writes without a pause never lets the read time out.
@@ -324,7 +327,7 @@ impl Proxy {
                     return Err("was stopped at start".to_owned());
                 }
                 Ok(Line::Other(_)) => {
-                    self.hear_client(server)?;
+                    self.hear_client(server, deadline)?;
                     continue;
                 }
                 _ => return Err("exited at start".to_owned()),
@@ -339,25 +342,26 @@ impl Proxy {
             } else if let (Some(_), Some(id)) = (message.method, message.id) {
                 // Before the first greeting the client does not expect messages.
                 let refusal = reply(&id, &failure("mcp-nap: the client is not ready"));
-                server.send(refusal.as_bytes()).map_err(|_| "exited at start".to_owned())?;
+                server.send(refusal.as_bytes(), Some(deadline)).map_err(start_failure)?;
             }
         }
     }
 
     /// The server may need an answer of the client before it gives its lists.
-    fn hear_client(&mut self, server: &Server) -> Result<(), String> {
-        loop {
+    fn hear_client(&mut self, server: &Server, deadline: Instant) -> Result<(), String> {
+        while Instant::now() < deadline {
             match self.client.read(Some(Duration::ZERO), &[self.signals]) {
                 Ok(Line::Text(line)) => match serde_json::from_slice(&line) {
                     Ok(Envelope { id: Some(_), method: None }) => {
-                        server.send(&line).map_err(|_| "exited at start".to_owned())?;
+                        server.send(&line, Some(deadline)).map_err(start_failure)?;
                     }
                     _ => self.waiting_lines.push_back(line),
                 },
-                Ok(Line::TimedOut | Line::Other(_)) => return Ok(()),
+                Ok(Line::TimedOut | Line::Other(_)) => break,
                 _ => return Err("lost the client at start".to_owned()),
             }
         }
+        Ok(())
     }
 
     fn save(&self) {
@@ -436,6 +440,15 @@ fn add_page(answer: &mut Answer, next: Answer) {
             }
         }
     }
+}
+
+fn start_failure(error: Error) -> String {
+    let reason = match error.kind() {
+        ErrorKind::Interrupted => "was stopped at start",
+        ErrorKind::TimedOut => "did not answer at start",
+        _ => "exited at start",
+    };
+    reason.to_owned()
 }
 
 fn failure(reason: &str) -> Answer {

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::lines::LineReader;
+use crate::lines::{LineReader, wait_ms};
 
 pub const STOP_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -63,8 +63,8 @@ impl Server {
         Ok((server, ServerOutput { reader, exit, _stdout: stdout }))
     }
 
-    /// A signal ends it with `Interrupted`, even when the server does not read.
-    pub fn send(&self, line: &[u8]) -> Result<()> {
+    /// Stops waiting for a busy server on a signal (`Interrupted`) or the deadline (`TimedOut`).
+    pub fn send(&self, line: &[u8], deadline: Option<Instant>) -> Result<()> {
         let mut stdin = self.stdin.lock().unwrap();
         let Some(stdin) = stdin.as_mut() else { return Err(ErrorKind::BrokenPipe.into()) };
         // A pipe that is ready takes this many bytes without waiting.
@@ -73,8 +73,10 @@ impl Server {
                 libc::pollfd { fd: stdin.as_raw_fd(), events: libc::POLLOUT, revents: 0 },
                 libc::pollfd { fd: self.signals, events: libc::POLLIN, revents: 0 },
             ];
-            if unsafe { libc::poll(polls.as_mut_ptr(), 2, -1) } == -1 {
-                return Err(Error::last_os_error());
+            match unsafe { libc::poll(polls.as_mut_ptr(), 2, wait_ms(deadline)) } {
+                -1 => return Err(Error::last_os_error()),
+                0 => return Err(ErrorKind::TimedOut.into()),
+                _ => {}
             }
             if polls[1].revents != 0 {
                 return Err(ErrorKind::Interrupted.into());
