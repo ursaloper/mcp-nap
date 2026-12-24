@@ -140,6 +140,18 @@ def test_first_session_learns_the_tools_and_stops_the_server(folder):
     session.close()
 
 
+def test_question_before_the_greeting_does_not_start_the_server(folder):
+    session = Session(folder)
+    answer = session.ask("server/discover", {"_meta": {}})
+    assert answer["error"]["code"] == -32601
+    assert starts(folder) == []
+    session.greet()
+    assert tool_names(session) == ["one", "two", "three"]
+    assert len(starts(folder)) == 1
+    assert_all_gone(starts(folder)[0])
+    session.close()
+
+
 def test_next_session_does_not_start_the_server(folder):
     fill_cache(folder)
     session = Session(folder)

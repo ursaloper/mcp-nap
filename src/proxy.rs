@@ -158,6 +158,12 @@ impl Proxy {
             send_answer(id, &Answer { result: Some(json!({})), error: None });
             return;
         }
+        if let (true, Some(id)) = (self.hello.is_null(), &message.id) {
+            // Claude Code asks for a newer protocol first, a refusal makes it send the greeting.
+            let refusal = json!({"code": -32601, "message": "Method not found"});
+            send_answer(id, &Answer { result: None, error: Some(refusal) });
+            return;
+        }
 
         let awake_server = self.state.lock().unwrap().server.clone();
         let server = match awake_server {

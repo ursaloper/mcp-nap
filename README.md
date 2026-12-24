@@ -105,7 +105,7 @@ The saved answers live in `~/.cache/mcp-nap`, or in `$XDG_CACHE_HOME/mcp-nap`. E
 
 ## Limits
 
-- Linux only, stdio servers only. Tested with Claude Code 2.1.357, other MCP clients have not been tested.
+- Linux only, stdio servers only. Tested with Claude Code 2.1.358, other MCP clients have not been tested.
 - After an update of a server, new tools appear in the session after its next start.
 - Saved answers belong to a command. If the command names a file in the current folder, like `node server.js`, each folder has its own copy.
 - Two entries with the same command and different environment variables share one copy. If their tools differ, make the commands differ: `mcp-nap 15 env PROFILE=work npx -y my-mcp-server`.
