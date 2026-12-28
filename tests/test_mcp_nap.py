@@ -3,6 +3,7 @@ import os
 import queue
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -362,6 +363,15 @@ def test_damaged_cache_is_written_again(folder, text):
     assert session.greet()["result"]["instructions"] == "Be nice."
     session.close()
     assert "tools/list" in json.loads(cache_files[0].read_text(encoding="utf-8"))
+
+
+def test_only_the_owner_can_open_the_cache(folder):
+    fill_cache(folder)
+    cache_dir = folder / "cache" / "mcp-nap"
+    cache_files = list(cache_dir.iterdir())
+    assert len(cache_files) == 1
+    assert stat.S_IMODE(cache_dir.stat().st_mode) == 0o700
+    assert stat.S_IMODE(cache_files[0].stat().st_mode) == 0o600
 
 
 def test_same_command_in_another_folder_is_another_server(folder):

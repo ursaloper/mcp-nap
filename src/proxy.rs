@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Error, ErrorKind, Write, stdin, stdout};
 use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -379,8 +380,15 @@ impl Proxy {
             return;
         }
         let draft = cache_file.with_extension(process::id().to_string());
-        let saved = fs::create_dir_all(&self.cache_dir)
-            .and_then(|()| fs::write(&draft, json!(self.answers).to_string()))
+        let text = json!(self.answers).to_string();
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true).mode(0o600);
+        let saved = fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.cache_dir)
+            .and_then(|()| options.open(&draft))
+            .and_then(|mut file| file.write_all(text.as_bytes()))
             .and_then(|()| fs::rename(&draft, &cache_file));
         if let Err(error) = saved {
             eprintln!("mcp-nap: cannot save {}: {error}", cache_file.display());

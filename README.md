@@ -30,7 +30,7 @@ Claude Code starts every stdio MCP server in every session, even when the sessio
 With Rust 1.85 or newer:
 
 ```bash
-cargo install --git https://github.com/ursaloper/mcp-nap
+cargo install --locked --git https://github.com/ursaloper/mcp-nap --tag v0.1.3
 ```
 
 With Docker and no Rust, as one static file of 0.7 MB:
